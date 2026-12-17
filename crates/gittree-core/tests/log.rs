@@ -1,4 +1,4 @@
-use gittree_core::log::{Log, RefKind, open_gix, read_meta_parallel};
+use gittree_core::log::{BranchFilter, Log, RefKind, open_gix, read_meta_parallel};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -160,6 +160,47 @@ fn focus_shows_only_selected_branches() {
     // 不存在的分支被忽略
     let none = Log::load_repo(&repo, &["refs/heads/nope".into()]).unwrap();
     assert!(none.is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn branch_filter_distinguishes_shared_commits_from_visible_badges() {
+    let dir = temp_repo("shared-refs");
+    commit(&dir, "已合并的功能", 1_700_000_000);
+    git(&dir, &["branch", "feature"]);
+    git(&dir, &["tag", "v1"]);
+    commit(&dir, "主线", 1_700_000_100);
+    git(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&dir, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+    let repo = open_gix(&dir).unwrap();
+    let badges = |log: &Log| {
+        log.refs_at.values().flatten().map(|&i| log.refs[i as usize].name.clone()).collect::<std::collections::BTreeSet<_>>()
+    };
+    let mut log = Log::load_filtered(&repo, BranchFilter::Except(vec!["refs/heads/feature".into(), "refs/heads/main".into()])).unwrap();
+    assert_eq!(log.len(), 2);
+    assert_eq!(badges(&log), ["origin/main".into(), "v1".into()].into());
+    assert!(log.refs.iter().any(|r| r.is_head && r.hidden && r.row == Some(0)));
+    assert!(log.refs.iter().any(|r| r.name == "feature" && r.hidden && r.row == Some(1)));
+
+    // 新分支与现有分支同一提交，刷新只更新引用。
+    git(&dir, &["branch", "new"]);
+    assert_eq!(log.filter.tips(&repo).unwrap(), log.tips);
+    log.reload_refs(&repo).unwrap();
+    assert_eq!(badges(&log), ["new".into(), "origin/main".into(), "v1".into()].into());
+    let only = Log::load_repo(&repo, &["HEAD".into()]).unwrap();
+    assert_eq!(badges(&only), ["main".into(), "v1".into()].into());
+
+    // HEAD 和 origin/HEAD 都不能把隐藏分支独有的提交带回来。
+    let filter = BranchFilter::Except(vec!["refs/heads/main".into(), "refs/remotes/origin/main".into(), "refs/heads/new".into()]);
+    let filtered = Log::load_filtered(&repo, filter.clone()).unwrap();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered.head.row, None);
+    git(&dir, &["checkout", "-q", "-b", "later"]);
+    commit(&dir, "新增分支", 1_700_000_200);
+    let updated = Log::load_filtered(&repo, filter).unwrap();
+    assert_eq!(updated.len(), 3);
+    assert_eq!(badges(&updated), ["feature".into(), "later".into(), "v1".into()].into());
+    assert_eq!(badges(&Log::load(&dir).unwrap()).len(), 6);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

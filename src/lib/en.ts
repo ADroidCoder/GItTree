@@ -88,6 +88,8 @@ const en: Record<string, string> = {
   "Blame 这个版本": "Blame this version",
   "用编辑器打开（工作区里的版本）": "Open in editor (working copy)",
   复制路径: "Copy path",
+  打开本地目录: "Open local folder",
+  复制本地路径: "Copy local path",
 
   // ---------- 冲突 ----------
   "正在保存…": "Saving…",
@@ -318,6 +320,9 @@ const en: Record<string, string> = {
   同时显示这个分支: "Also show this branch",
   不再显示这个分支: "Hide this branch",
   隐藏这个分支: "Hide this branch",
+  已隐藏: "Hidden",
+  "已隐藏 {0} 个分支": "{0} branch hidden||{0} branches hidden",
+  "{0}\n已在提交图中隐藏，右键可恢复显示": "{0}\nHidden in the commit graph. Right-click to show it again.",
   显示这个分支: "Show this branch",
   至少保留一个分支: "Keep at least one branch visible",
   显示全部分支: "Show all branches",

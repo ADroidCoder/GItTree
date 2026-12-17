@@ -13,8 +13,8 @@
     const w = el?.offsetWidth ?? 220;
     const h = el?.offsetHeight ?? items.length * 28;
     return {
-      left: Math.min(x, window.innerWidth - w - 6),
-      top: Math.min(y, window.innerHeight - h - 6),
+      left: Math.max(6, Math.min(x, window.innerWidth - w - 6)),
+      top: Math.max(6, Math.min(y, window.innerHeight - h - 6)),
     };
   });
 </script>
@@ -31,6 +31,7 @@
     {:else}
       <button
         class="mi"
+        title={it.hint ? `${it.label} · ${it.hint}` : it.label}
         class:danger={it.danger}
         disabled={it.disabled}
         role="menuitem"
@@ -39,7 +40,7 @@
           it.action();
         }}
       >
-        <span>{it.label}</span>
+        <span class="label">{it.label}</span>
         {#if it.hint}<span class="hint">{it.hint}</span>{/if}
       </button>
     {/if}
@@ -56,7 +57,9 @@
     position: fixed;
     z-index: 51;
     min-width: 220px;
-    max-width: 420px;
+    max-width: min(420px, 100vw - 12px);
+    max-height: calc(100vh - 12px);
+    overflow-y: auto;
     padding: 5px;
     background: var(--bg-menu);
     border: 1px solid var(--border);
@@ -65,6 +68,7 @@
   }
   .mi {
     display: flex;
+    align-items: center;
     justify-content: space-between;
     gap: 20px;
     width: 100%;
@@ -75,6 +79,10 @@
     background: none;
     text-align: left;
     white-space: nowrap;
+  }
+  .label,
+  .hint {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -90,9 +98,13 @@
     color: #fff;
   }
   .hint {
+    max-width: 55%;
     color: var(--text-faint);
     font-family: var(--mono);
     font-size: 12px;
+  }
+  .mi:hover:not(:disabled) .hint {
+    color: inherit;
   }
   .sep {
     height: 1px;

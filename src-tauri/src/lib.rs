@@ -4,7 +4,7 @@ mod forges;
 
 use gittree_core::tr;
 use gittree_core::gix::{self, ObjectId};
-use gittree_core::log::{self, Error, HeadInfo, Log, RefInfo, Timings};
+use gittree_core::log::{self, BranchFilter, Error, HeadInfo, Log, RefInfo, Timings};
 use gittree_core::flow::{self, FinishOptions, FlowConfig};
 use gittree_core::{bisect, conflict, diff, git2, history, identity, lfs, ops, patch, rebase, reflog, sparse, submodule, undo, worktree};
 use notify::{RecursiveMode, Watcher};
@@ -22,8 +22,6 @@ struct Session {
     git_dir: PathBuf,
     repo: gix::ThreadSafeRepository,
     log: Log,
-    /// 只显示哪些分支（空 = 全部，["HEAD"] = 只看当前分支）
-    focus: Vec<String>,
     /// 每次重新加载历史都会变化，后台任务据此判断结果是否过期
     generation: u64,
     /// 可以撤销的操作，最新的在最后
@@ -82,7 +80,7 @@ struct RepoInfo {
     timings: Timings,
     /// 是否重新加载了提交历史（false 表示只刷新了分支信息）
     reloaded: bool,
-    focus: Vec<String>,
+    focus: BranchFilter,
     /// 下一步撤销会撤销什么，没有可撤销的操作时为空
     undo: Option<String>,
 }
@@ -97,7 +95,7 @@ fn repo_info(s: &Session, reloaded: bool) -> RepoInfo {
         max_lanes: s.log.graph.max_lanes,
         timings: s.log.timings.clone(),
         reloaded,
-        focus: s.focus.clone(),
+        focus: s.log.filter.clone(),
         undo: s.undo.last().map(|e| e.label.clone()),
     }
 }
@@ -207,7 +205,7 @@ async fn open_repo(app: AppHandle, state: State<'_, AppState>, path: String) -> 
         maybe_write_commit_graph(workdir.clone(), log.timings.from_objects);
         let id = workdir.to_string_lossy().into_owned();
         let watcher = watch(app, id, &workdir, &git_dir);
-        let s = Session { workdir, git_dir, repo: repo.into_sync(), log, focus: Vec::new(), generation, undo: Vec::new(), _watcher: watcher };
+        let s = Session { workdir, git_dir, repo: repo.into_sync(), log, generation, undo: Vec::new(), _watcher: watcher };
         let info = repo_info(&s, true);
         Ok((Arc::new(Mutex::new(s)), info))
     })
@@ -238,12 +236,12 @@ async fn refresh_repo(state: State<'_, AppState>, repo: String) -> CmdResult<Rep
     let (info, reloaded) = blocking(move || {
         let mut s = lock(&session2)?;
         let repo = s.repo.to_thread_local();
-        let tips = log::read_tips(&repo, &s.focus)?;
+        let tips = s.log.filter.tips(&repo)?;
         if tips == s.log.tips {
             s.log.reload_refs(&repo)?;
             return Ok((repo_info(&s, false), false));
         }
-        s.log = Log::load_repo(&repo, &s.focus)?;
+        s.log = Log::load_filtered(&repo, s.log.filter.clone())?;
         s.generation = next_gen;
         Ok((repo_info(&s, true), true))
     })
@@ -254,17 +252,16 @@ async fn refresh_repo(state: State<'_, AppState>, repo: String) -> CmdResult<Rep
     Ok(info)
 }
 
-/// 设置只显示哪些分支并重新加载历史。refs 为空表示显示全部，["HEAD"] 表示只看当前分支
+/// 设置分支筛选并重新加载历史。
 #[tauri::command]
-async fn set_focus(state: State<'_, AppState>, repo: String, refs: Vec<String>) -> CmdResult<RepoInfo> {
+async fn set_focus(state: State<'_, AppState>, repo: String, filter: BranchFilter) -> CmdResult<RepoInfo> {
     let session = state.get(&repo).map_err(|e| e.to_string())?;
     let next_gen = state.next_generation();
     let session2 = session.clone();
     let info = blocking(move || {
         let mut s = lock(&session2)?;
         let repo = s.repo.to_thread_local();
-        s.log = Log::load_repo(&repo, &refs)?;
-        s.focus = refs;
+        s.log = Log::load_filtered(&repo, filter)?;
         s.generation = next_gen;
         Ok(repo_info(&s, true))
     })

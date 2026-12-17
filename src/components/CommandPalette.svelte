@@ -55,9 +55,9 @@
         { group: g, label: t("按日期搜索提交"), keys: "riqi rq shijian date time search", run: () => toolbar?.focusSearch("date") },
         {
           group: g,
-          label: tb.focus.length ? t("显示全部分支") : t("只看当前分支"),
+          label: tb.filtered ? t("显示全部分支") : t("只看当前分支"),
           keys: "zhikan dangqian fenzhi zkdqfz xianshi quanbu xsqb focus current all branches",
-          run: () => tb.setFocus(tb.focus.length ? [] : ["HEAD"]),
+          run: () => tb.setFocus(tb.filtered ? [] : ["HEAD"]),
         },
         { group: g, label: t("用编辑器打开"), keys: "bianjiqi bjq editor code open", run: () => openIn(tb, "editor") },
         { group: g, label: t("在终端中打开"), keys: "zhongduan zd terminal shell", run: () => openIn(tb, "terminal") },

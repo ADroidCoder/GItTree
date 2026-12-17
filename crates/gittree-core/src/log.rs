@@ -6,9 +6,9 @@
 
 use crate::graph::{self, Graph, MISSING};
 use gix::ObjectId;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -33,6 +33,8 @@ pub struct RefInfo {
     /// 指向的提交在列表中的行号，没加载到时为 None
     pub row: Option<u32>,
     pub is_head: bool,
+    /// 分支被筛选掉时，它的提交仍可能出现在其他分支的历史中。
+    pub hidden: bool,
     /// 本地分支跟踪的远程分支完整名称，例如 refs/remotes/origin/main
     pub upstream: Option<String>,
     pub ahead: u32,
@@ -81,6 +83,7 @@ pub struct Log {
     author_ids: HashMap<(Box<str>, Box<str>), u32>,
     pub row_of: HashMap<ObjectId, u32>,
     pub graph: Graph,
+    pub filter: BranchFilter,
     pub refs: Vec<RefInfo>,
     /// 每行挂着哪些引用（refs 中的下标）
     pub refs_at: HashMap<u32, Vec<u32>>,
@@ -111,40 +114,57 @@ pub fn open_gix(path: &Path) -> Result<gix::Repository, Error> {
     Ok(repo)
 }
 
-/// 图里要显示哪些提交的起点，排序去重。
-/// focus 为空时是所有引用（不含 stash）和 HEAD；否则只用 focus 里列出的引用，
-/// 例如 ["HEAD"] 表示只看当前分支，["refs/heads/main", "refs/remotes/origin/main"] 表示只看这两个分支。
-pub fn read_tips(repo: &gix::Repository, focus: &[String]) -> Result<Vec<ObjectId>, Error> {
-    let mut tips: Vec<ObjectId> = Vec::new();
-    if !focus.is_empty() {
-        for name in focus {
-            let id = if name == "HEAD" {
-                repo.head_id().ok().map(|id| id.detach())
-            } else {
-                repo.find_reference(name.as_str()).ok().and_then(|mut r| r.peel_to_id().ok()).map(|id| id.detach())
+/// `Only([])` 显示全部，`Only(["HEAD"])` 跟随当前分支。Except 自动包含后来新增的分支。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BranchFilter {
+    Only(Vec<String>),
+    Except(Vec<String>),
+}
+
+impl BranchFilter {
+    pub fn tips(&self, repo: &gix::Repository) -> Result<Vec<ObjectId>, Error> {
+        let mut tips = Vec::new();
+        if let Self::Only(names) = self && !names.is_empty() {
+            for name in names {
+                let id = if name == "HEAD" {
+                    repo.head_id().ok().map(|id| id.detach())
+                } else {
+                    repo.find_reference(name.as_str()).ok().and_then(|mut r| r.peel_to_id().ok()).map(|id| id.detach())
+                };
+                tips.extend(id);
+            }
+        } else {
+            let excluded: HashSet<_> = match self {
+                Self::Except(names) => names.iter().map(|n| n.as_bytes()).collect(),
+                Self::Only(_) => HashSet::new(),
             };
-            tips.extend(id);
+            for mut r in repo.references()?.all()?.flatten() {
+                let name: &[u8] = r.name().as_bstr();
+                // origin/HEAD 是别名，不能让隐藏的远程分支通过它重新进入提交图。
+                if name == b"refs/stash" || excluded.contains(name)
+                    || (!excluded.is_empty() && name.starts_with(b"refs/remotes/") && name.ends_with(b"/HEAD"))
+                {
+                    continue;
+                }
+                if let Ok(id) = r.peel_to_id() {
+                    tips.push(id.detach());
+                }
+            }
+            // 排除分支时避免通过 HEAD 再次引入已隐藏的当前分支，保留分离的 HEAD。
+            if (excluded.is_empty() || repo.head()?.referent_name().is_none()) && let Ok(id) = repo.head_id() {
+                tips.push(id.detach());
+            }
         }
         tips.sort();
         tips.dedup();
-        return Ok(tips);
+        Ok(tips)
     }
-    for r in repo.references()?.all()?.flatten() {
-        let mut r = r;
-        // stash 不显示在主图里
-        if r.name().as_bstr() == "refs/stash" {
-            continue;
-        }
-        if let Ok(id) = r.peel_to_id() {
-            tips.push(id.detach());
-        }
-    }
-    if let Ok(id) = repo.head_id() {
-        tips.push(id.detach());
-    }
-    tips.sort();
-    tips.dedup();
-    Ok(tips)
+}
+
+/// 指定分支对应的历史起点，空列表表示全部。
+pub fn read_tips(repo: &gix::Repository, focus: &[String]) -> Result<Vec<ObjectId>, Error> {
+    BranchFilter::Only(focus.to_vec()).tips(repo)
 }
 
 struct Node {
@@ -175,13 +195,17 @@ impl Log {
         Self::load_repo(&open_gix(path)?, &[])
     }
 
-    /// 加载提交历史。focus 的含义见 [`read_tips`]，为空表示显示所有分支。
+    /// 加载选定分支的历史，空列表显示全部。
     pub fn load_repo(repo: &gix::Repository, focus: &[String]) -> Result<Log, Error> {
+        Self::load_filtered(repo, BranchFilter::Only(focus.to_vec()))
+    }
+
+    pub fn load_filtered(repo: &gix::Repository, filter: BranchFilter) -> Result<Log, Error> {
         let mut timings = Timings::default();
 
         // 1. 所有引用指向的提交作为起点
         let t = Instant::now();
-        let tips = read_tips(repo, focus)?;
+        let tips = filter.tips(repo)?;
 
         // 2. 从起点出发找出所有可达提交
         let cg = repo.commit_graph_if_enabled().ok().flatten();
@@ -272,6 +296,7 @@ impl Log {
             author_ids: HashMap::new(),
             row_of: HashMap::with_capacity(n),
             graph: Graph::default(),
+            filter,
             refs: Vec::new(),
             refs_at: HashMap::new(),
             head: HeadInfo { branch: None, oid: None, row: None },
@@ -318,10 +343,20 @@ impl Log {
 
     /// 重新读取分支和标签（不重新加载提交）
     pub fn reload_refs(&mut self, repo: &gix::Repository) -> Result<(), Error> {
-        let (refs, head) = read_refs(repo, &self.row_of)?;
+        let (mut refs, head) = read_refs(repo, &self.row_of)?;
+        // 只过滤图上的标记。完整引用和行号仍用于侧栏定位、上游比较。
+        let names = match &self.filter {
+            BranchFilter::Only(names) | BranchFilter::Except(names) => names,
+        };
+        let names: HashSet<_> = names.iter().map(String::as_str).collect();
         self.refs_at.clear();
-        for (i, r) in refs.iter().enumerate() {
-            if let Some(row) = r.row {
+        for (i, r) in refs.iter_mut().enumerate() {
+            r.hidden = match &self.filter {
+                _ if r.kind == RefKind::Tag || names.is_empty() => false,
+                BranchFilter::Only(_) => !(names.contains(r.full.as_str()) || (r.is_head && names.contains("HEAD"))),
+                BranchFilter::Except(_) => names.contains(r.full.as_str()),
+            };
+            if !r.hidden && let Some(row) = r.row {
                 self.refs_at.entry(row).or_default().push(i as u32);
             }
         }
@@ -669,6 +704,7 @@ fn read_refs(
             None
         };
         refs.push(RefInfo {
+            hidden: false,
             is_head: kind == RefKind::Local && head_branch.as_deref() == Some(name.as_str()),
             full,
             name,

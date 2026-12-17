@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type RefKind = "local" | "remote" | "tag";
 
+export type BranchFilter = { only: string[] } | { except: string[] };
+
 export interface RefInfo {
   full: string;
   name: string;
@@ -9,6 +11,7 @@ export interface RefInfo {
   oid: string;
   row: number | null;
   is_head: boolean;
+  hidden: boolean;
   upstream: string | null;
   ahead: number;
   behind: number;
@@ -45,8 +48,7 @@ export interface RepoInfo {
   max_lanes: number;
   timings: Timings;
   reloaded: boolean;
-  /** 只显示哪些分支：空 = 全部，["HEAD"] = 只看当前分支 */
-  focus: string[];
+  focus: BranchFilter;
   /** 下一步撤销会撤销什么，没有可撤销的操作时为 null */
   undo: string | null;
 }
@@ -452,7 +454,7 @@ export const api = {
   openRepo: (path: string) => invoke<RepoInfo>("open_repo", { path }),
   closeRepo: (repo: string) => invoke<void>("close_repo", { repo }),
   refreshRepo: (repo: string) => invoke<RepoInfo>("refresh_repo", { repo }),
-  setFocus: (repo: string, refs: string[]) => invoke<RepoInfo>("set_focus", { repo, refs }),
+  setFocus: (repo: string, filter: BranchFilter) => invoke<RepoInfo>("set_focus", { repo, filter }),
   getRows: (repo: string, start: number, end: number) => invoke<RowsOut>("get_rows", { repo, start, end }),
   /** 日期搜索时 query 是「起..止」的秒数，可以只填一端 */
   search: (repo: string, query: string, kind: SearchKind = "text") => invoke<number[]>("search", { repo, query, kind }),

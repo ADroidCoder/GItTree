@@ -8,12 +8,10 @@
   const LIMIT = 200;
 
   let filter = $state("");
-  // svelte-ignore state_referenced_locally
-  let selected = $state(new Set(tab.focus.filter((f) => f !== "HEAD")));
 
-  const refs = $derived(
-    (tab.repo?.refs ?? []).filter((r) => (r.kind === "local" || r.kind === "remote") && !r.name.endsWith("/HEAD")),
-  );
+  const refs = $derived((tab.repo?.refs ?? []).filter((r) => r.kind !== "tag"));
+  // svelte-ignore state_referenced_locally
+  let selected = $state(new Set(tab.filtered ? refs.filter((r) => !r.hidden).map((r) => r.full) : []));
   const matched = $derived.by(() => {
     const f = filter.trim().toLowerCase();
     return refs
@@ -32,6 +30,12 @@
     tab.setFocus(focus);
   }
 
+  function applySelection() {
+    // 未改勾选时保留“隐藏指定分支”或跟随 HEAD 的动态筛选。
+    if (tab.filtered && refs.every((r) => selected.has(r.full) === !r.hidden)) return onClose();
+    apply(selected.size === refs.length ? [] : [...selected]);
+  }
+
   function toggle(full: string) {
     const s = new Set(selected);
     if (s.has(full)) s.delete(full);
@@ -42,7 +46,7 @@
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape") onClose();
     else if (e.key === "Enter" && !e.isComposing) {
-      if (selected.size) apply([...selected]);
+      if (selected.size) applySelection();
       else if (matched[0]) apply([matched[0].full]);
     }
   }
@@ -52,8 +56,8 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="backdrop" onclick={onClose}></div>
 <div class="panel" style="left:{x}px; top:{y}px">
-  <button class="quick" class:on={!tab.focus.length} onclick={() => apply([])}>
-    <span class="mark">{!tab.focus.length ? "✓" : ""}</span>{t("全部分支")}
+  <button class="quick" class:on={!tab.filtered} onclick={() => apply([])}>
+    <span class="mark">{!tab.filtered ? "✓" : ""}</span>{t("全部分支")}
   </button>
   <button class="quick" class:on={onlyHead} onclick={() => apply(["HEAD"])}>
     <span class="mark">{onlyHead ? "✓" : ""}</span>{t("只看当前分支")}
@@ -82,7 +86,7 @@
   <div class="foot">
     <span class="count">{selected.size ? t("已选 {0} 个分支", selected.size) : t("勾选多个分支一起看")}</span>
     {#if selected.size}<button class="small" onclick={() => (selected = new Set())}>{t("清空")}</button>{/if}
-    <button class="small primary" disabled={!selected.size} onclick={() => apply([...selected])}>{t("应用")}</button>
+    <button class="small primary" disabled={!selected.size} onclick={applySelection}>{t("应用")}</button>
   </div>
 </div>
 

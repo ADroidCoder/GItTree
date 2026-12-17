@@ -9,6 +9,7 @@
     onRefDblClick,
     onStashMenu,
     onRefDrop,
+    onLocalMenu,
     onRemoteMenu,
     onWorktreeMenu,
     onSubmoduleMenu,
@@ -18,6 +19,7 @@
     onRefDblClick: (ref: RefInfo) => void;
     onStashMenu: (e: MouseEvent, s: Stash) => void;
     onRefDrop: (e: MouseEvent, src: RefInfo, dst: RefInfo) => void;
+    onLocalMenu: (e: MouseEvent) => void;
     /** 右键远程仓库（name 为空表示右键“远程”标题） */
     onRemoteMenu: (e: MouseEvent, name: string | null) => void;
     onWorktreeMenu: (e: MouseEvent, w: Worktree) => void;
@@ -130,7 +132,7 @@
     class="item"
     class:head={r.is_head}
     class:selected={r.row !== null && r.full === tab.selectedRef && r.oid === tab.selectedOid}
-    class:missing={r.row === null}
+    class:missing={r.hidden || r.row === null}
     class:drop-target={dropOn === r.full}
     style="padding-left:{14 + depth * 14}px"
     draggable={r.kind !== "tag"}
@@ -161,10 +163,11 @@
       e.preventDefault();
       onRefMenu(e, r);
     }}
-    title={r.full}
+    title={r.hidden ? t("{0}\n已在提交图中隐藏，右键可恢复显示", r.full) : r.full}
   >
     <span class="mark">{r.is_head ? "✓" : ""}</span>
     <span class="label">{label}</span>
+    {#if r.hidden}<span class="hint">{t("已隐藏")}</span>{/if}
     {#if r.ahead}<span class="ab up" title={t("领先上游 {0} 个提交", r.ahead)}>{r.ahead}↑</span>{/if}
     {#if r.behind}<span class="ab down" title={t("落后上游 {0} 个提交", r.behind)}>{r.behind}↓</span>{/if}
   </div>
@@ -200,7 +203,9 @@
     <input placeholder={t("筛选分支、标签、stash")} bind:value={filter} />
   </div>
   <div class="scroll">
-    {@render section("local", "💻", t("本地"), locals.length)}
+    <div class="sec-wrap" oncontextmenu={(e) => (e.preventDefault(), onLocalMenu(e))} role="presentation">
+      {@render section("local", "💻", t("本地"), locals.length)}
+    </div>
     {#if isOpen("local")}
       {@render folder(localTree, 0)}
     {/if}

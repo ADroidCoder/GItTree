@@ -81,6 +81,7 @@
 
   /** 分支筛选按钮上的文字 */
   const focusLabel = $derived.by(() => {
+    if (tab?.excluded.length) return t("已隐藏 {0} 个分支", tab.excluded.length);
     const f = tab?.focus ?? [];
     if (!f.length) return t("全部分支");
     if (f.length === 1 && f[0] === "HEAD") return t("当前分支");
@@ -381,7 +382,7 @@
       </div>
       <button
         class="focus-btn"
-        class:on={tab.focus.length > 0}
+        class:on={tab.filtered}
         onclick={(e) => (focusPicker = below(e))}
         title={t("选择在提交图里显示哪些分支")}
       >

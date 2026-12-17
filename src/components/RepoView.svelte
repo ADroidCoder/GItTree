@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "../lib/i18n";
   import type { RefInfo, Remote, Row, Stash } from "../lib/api";
-  import { addRemote, addSubmodule, addWorktree, app, confirm, copyPatch, copyRemoteUrl, createPull, dialog, errorText, exportPatches, mergeBranch, openFlow, openRemoteWeb, openRepo, rewordHead, toast, type RepoTab } from "../lib/store.svelte";
+  import { addRemote, addSubmodule, addWorktree, app, confirm, copyPatch, copyRemoteUrl, createPull, dialog, errorText, exportPatches, mergeBranch, openFlow, openIn, openRemoteWeb, openRepo, rewordHead, toast, type RepoTab } from "../lib/store.svelte";
   import { api, type Submodule, type Worktree } from "../lib/api";
   import { shareUrl } from "../lib/util";
   import Sidebar from "./Sidebar.svelte";
@@ -60,6 +60,16 @@
       confirmText: t("创建"),
     });
     if (m) await tab.run({ op: "create_tag", name: r.input.trim(), oid, message: m.input || null });
+  }
+
+  function onLocalMenu(e: MouseEvent) {
+    menu = {
+      x: e.clientX, y: e.clientY,
+      items: [
+        { label: t("打开本地目录"), action: () => openIn(tab, "folder") },
+        { label: t("复制本地路径"), hint: tab.id, action: () => copy(tab.id) },
+      ],
+    };
   }
 
   // ---------- 远程仓库 ----------
@@ -227,35 +237,18 @@
     menu = { x: e.clientX, y: e.clientY, items };
   }
 
-  function branchRefs() {
-    return (tab.repo?.refs ?? []).filter((r) => r.kind !== "tag" && !r.name.endsWith("/HEAD"));
-  }
-
-  function refShown(r: RefInfo) {
-    return !tab.focus.length || tab.focus.includes(r.full) || (r.is_head && tab.focus.includes("HEAD"));
-  }
-
-  function setRefShown(r: RefInfo, shown: boolean) {
-    if (shown) return tab.setFocus([...tab.focus, r.full]);
-    const next = tab.focus.length
-      ? tab.focus.filter((f) => f !== r.full && !(f === "HEAD" && r.is_head))
-      : branchRefs().filter((x) => x.full !== r.full).map((x) => x.full);
-    return tab.setFocus(next);
-  }
-
   function onRefMenu(e: MouseEvent, r: RefInfo) {
     const items: MenuItem[] = [];
     if (r.kind !== "tag") {
-      const shown = refShown(r);
-      const lastShown = shown && branchRefs().filter(refShown).length <= 1;
+      const lastShown = !r.hidden && !tab.repo?.refs.some((x) => x.kind !== "tag" && !x.hidden && x.full !== r.full);
       items.push({ label: t("只显示这个分支"), action: () => tab.setFocus([r.full]) });
       items.push({
-        label: shown ? t("隐藏这个分支") : t("显示这个分支"),
+        label: r.hidden ? t("显示这个分支") : t("隐藏这个分支"),
         disabled: lastShown,
         hint: lastShown ? t("至少保留一个分支") : undefined,
-        action: () => setRefShown(r, !shown),
+        action: () => tab.toggleBranch(r),
       });
-      if (tab.focus.length) items.push({ label: t("显示全部分支"), action: () => tab.setFocus([]) });
+      if (tab.filtered) items.push({ label: t("显示全部分支"), action: () => tab.setFocus([]) });
       items.push("sep");
     }
     const fb = r.kind === "local" ? tab.flowBranch(r.name) : null;
@@ -554,7 +547,7 @@
 {:else}
   <div class="main" style="grid-template-columns: min({sideW}px, 24vw) minmax(0, 1fr) min({panelW}px, 42vw)">
     <div class="side">
-      <Sidebar {tab} {onRefMenu} {onRefDblClick} {onStashMenu} {onRefDrop} {onRemoteMenu} {onWorktreeMenu} {onSubmoduleMenu} />
+      <Sidebar {tab} {onRefMenu} {onRefDblClick} {onStashMenu} {onRefDrop} {onLocalMenu} {onRemoteMenu} {onWorktreeMenu} {onSubmoduleMenu} />
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="handle right" onpointerdown={dragResize("side")}></div>
     </div>

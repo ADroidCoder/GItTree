@@ -4,7 +4,7 @@ import { isMac, shareUrl, webUrl } from "./util";
 import { prefs } from "./prefs";
 import { autoArchive, loadTasks, saveTasks, type Board } from "./board";
 import { notifyInBackground, notifySettings } from "./notify.svelte";
-import { api, type AskPassRequest, type BisectState, type MergeMode, type FileDiff, type FlowConfig, type FlowKind, type Op, type OpenTarget, type ProgressEvent, type RefInfo, type Remote, type RepoExtras, type RepoInfo, type Row, type SearchKind, type Stash, type Status } from "./api";
+import { api, type AskPassRequest, type BisectState, type BranchFilter, type MergeMode, type FileDiff, type FlowConfig, type FlowKind, type Op, type OpenTarget, type ProgressEvent, type RefInfo, type Remote, type RepoExtras, type RepoInfo, type Row, type SearchKind, type Stash, type Status } from "./api";
 
 export interface DiffTarget {
   /** commit：某个提交里的文件；workdir：工作区文件；conflict：解决冲突；compare：两个提交之间 */
@@ -233,7 +233,7 @@ export class RepoTab {
       this.id = repo.path;
       // 恢复上次的分支筛选
       const focus = savedFocus(repo.path);
-      if (focus.length) repo = await api.setFocus(repo.path, focus);
+      if (focus) repo = await api.setFocus(repo.path, focus);
       this.repo = repo;
       this.graphVersion++;
       await Promise.all([this.refreshStatus(), this.refreshStashes(), this.refreshFlow(), this.loadRemotes(), this.loadExtras(), this.refreshBisect()]);
@@ -378,14 +378,29 @@ export class RepoTab {
   }
 
   /** 只显示指定的分支（空数组 = 显示全部，["HEAD"] = 只看当前分支） */
-  async setFocus(refs: string[]) {
+  setFocus(refs: string[]) {
+    return this.applyFilter({ only: refs });
+  }
+
+  toggleBranch(ref: RefInfo) {
+    if (this.focus.length) {
+      const only = ref.hidden
+        ? [...this.focus, ref.full]
+        : this.focus.filter((name) => name !== ref.full && !(name === "HEAD" && ref.is_head));
+      return this.setFocus(only);
+    }
+    const except = ref.hidden ? this.excluded.filter((name) => name !== ref.full) : [...this.excluded, ref.full];
+    return this.applyFilter(except.length ? { except } : { only: [] });
+  }
+
+  private async applyFilter(filter: BranchFilter) {
     if (!this.id) return;
-    this.busy = refs.length ? t("正在筛选分支…") : t("正在加载全部分支…");
+    this.busy = "only" in filter && !filter.only.length ? t("正在加载全部分支…") : t("正在筛选分支…");
     try {
-      this.repo = await api.setFocus(this.id, refs);
+      this.repo = await api.setFocus(this.id, filter);
       this.graphVersion++;
       this.selectedRef = null;
-      saveFocus(this.id, refs);
+      saveFocus(this.id, filter);
       if (this.selectedOid) {
         this.selectedRow = await api.rowOf(this.id, this.selectedOid);
         if (this.selectedRow === null) this.selectedOid = null;
@@ -402,7 +417,17 @@ export class RepoTab {
   }
 
   get focus(): string[] {
-    return this.repo?.focus ?? [];
+    const filter = this.repo?.focus;
+    return filter && "only" in filter ? filter.only : [];
+  }
+
+  get excluded(): string[] {
+    const filter = this.repo?.focus;
+    return filter && "except" in filter ? filter.except : [];
+  }
+
+  get filtered() {
+    return this.focus.length > 0 || this.excluded.length > 0;
   }
 
   /** 执行会修改仓库的操作，完成后刷新。返回是否成功。 */
@@ -1198,13 +1223,16 @@ function writeJson(key: string, value: unknown) {
 const RECENT_KEY = "gittree.recent";
 const FOCUS_KEY = "gittree.focus";
 
-function savedFocus(repo: string): string[] {
-  return readJson<Record<string, string[]>>(FOCUS_KEY, {})[repo] ?? [];
+// 旧版把选中的分支直接存成数组。
+type SavedFilters = Record<string, BranchFilter | string[]>;
+function savedFocus(repo: string): BranchFilter | undefined {
+  const saved = readJson<SavedFilters>(FOCUS_KEY, {})[repo];
+  return Array.isArray(saved) ? { only: saved } : saved;
 }
-function saveFocus(repo: string, refs: string[]) {
-  const all = readJson<Record<string, string[]>>(FOCUS_KEY, {});
-  if (refs.length) all[repo] = refs;
-  else delete all[repo];
+function saveFocus(repo: string, filter: BranchFilter) {
+  const all = readJson<SavedFilters>(FOCUS_KEY, {});
+  if ("only" in filter && !filter.only.length) delete all[repo];
+  else all[repo] = filter;
   writeJson(FOCUS_KEY, all);
 }
 const TABS_KEY = "gittree.tabs";

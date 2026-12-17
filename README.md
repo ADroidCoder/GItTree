@@ -66,7 +66,7 @@ Get the latest installer from the [**Releases page**](https://github.com/ADroidC
 ### History and branches
 - **Commit graph** in the style of GitKraken, with a dark theme by default.
 - **Multiple repositories in tabs**; open tabs are restored on the next launch.
-- **Focus mode** — show only the current branch, or any chosen set of branches, to declutter repositories with many branches. Filters are remembered per repository.
+- **Branch filters** — show only the current branch, select several branches, or right-click a branch to hide it. Commits shared with other visible branches or tags stay in the graph. Right-click a branch marked *Hidden* in the sidebar to show it again. Filters are remembered per repository.
 - **Search** commits by message, author or hash.
 - **Drag and drop** a branch onto another branch to merge or rebase.
 - **Merge options**: automatic (fast-forward when possible), always create a merge commit (`--no-ff`), fast-forward only (`--ff-only`), or squash into one commit (`--squash`). Your last choice is remembered.
@@ -86,7 +86,7 @@ Get the latest installer from the [**Releases page**](https://github.com/ADroidC
 - **Image diffs** — old and new images side by side or with a swipe slider, with dimensions and file sizes.
 - **Add to .gitignore** — right-click an untracked file to ignore it, its extension or its whole folder.
 - **Clone** with progress, or **create** a new repository.
-- **Open in** your editor (VS Code by default; Cursor, IntelliJ IDEA etc. supported), terminal, or Finder / Explorer.
+- **Open in** your editor (VS Code by default, Cursor, IntelliJ IDEA, and others), terminal, or Finder / Explorer. Right-click **Local** in the sidebar to open the repository folder or copy its path.
 
 ### Advanced tools
 - **Undo** (⌘Z / Ctrl+Z) for commits, checkouts, branch and tag changes, merges, rebases, cherry-picks, resets, pulls and Git Flow actions — up to 50 steps. Undo is refused if the repository was changed elsewhere in the meantime, so newer work is never overwritten.

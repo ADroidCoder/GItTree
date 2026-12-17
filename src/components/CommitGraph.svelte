@@ -485,11 +485,17 @@
     </div>
     <div class="h-msg">
       {t("提交说明")}
-      {#if tab.focus.length}
+      {#if tab.filtered}
         <span class="focus-info">
-          {tab.focus.length === 1 && tab.focus[0] === "HEAD"
-            ? t("只显示当前分支")
-            : t("只显示：{0}", tab.focus.map((f) => f.replace(/^refs\/(heads|remotes)\//, "")).join("、"))}
+          <span class="focus-label">
+            {#if tab.excluded.length}
+              {t("已隐藏 {0} 个分支", tab.excluded.length)}
+            {:else if tab.focus.length === 1 && tab.focus[0] === "HEAD"}
+              {t("只显示当前分支")}
+            {:else}
+              {t("只显示：{0}", tab.focus.map((f) => f.replace(/^refs\/(heads|remotes)\//, "")).join("、"))}
+            {/if}
+          </span>
           <button class="focus-clear" onclick={() => tab.setFocus([])}>{t("显示全部")}</button>
         </span>
       {/if}
@@ -715,7 +721,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .focus-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .focus-clear {
+    flex-shrink: 0;
     height: 16px;
     padding: 0 6px;
     border: 0;
