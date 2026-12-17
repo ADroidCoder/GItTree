@@ -193,7 +193,7 @@ cargo test -p gittree-core   # 核心库测试
 npm run check                # 前端类型检查
 ```
 
-**发布**由 [GitHub Actions](.github/workflows/build.yml) 完成：每次推送都会打出所有平台的安装包（在这次运行的 Artifacts 里下载）；推送 `v0.2.0` 这样的标签时，还会自动发布一个 GitHub Release 并附上安装包。
+[GitHub Actions](.github/workflows/build.yml) 目前只在 Apple 芯片的 Mac 上测试和打包。推送到 `main` 或手动运行工作流后，可在本次运行的 Artifacts 中下载安装包。推送 `v0.2.0` 这样的版本标签还会自动发布 GitHub Release。
 
 ## 目录结构
 

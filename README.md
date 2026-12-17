@@ -193,7 +193,7 @@ cargo test -p gittree-core   # core library
 npm run check                # frontend type check
 ```
 
-**Releases** are built by [GitHub Actions](.github/workflows/build.yml). Every push builds installers for all platforms (downloadable from the run's *Artifacts*); pushing a tag such as `v0.2.0` also publishes a GitHub Release with the installers attached.
+[GitHub Actions](.github/workflows/build.yml) currently tests and builds for Apple Silicon Macs. Push to `main` or run the workflow manually to download the installer from *Artifacts*. Pushing a version tag such as `v0.2.0` also publishes a GitHub Release.
 
 ## Project structure
 
