@@ -71,6 +71,7 @@ Get the latest installer from the [**Releases page**](https://github.com/ADroidC
 - **Drag and drop** a branch onto another branch to merge or rebase.
 - **Merge options**: automatic (fast-forward when possible), always create a merge commit (`--no-ff`), fast-forward only (`--ff-only`), or squash into one commit (`--squash`). Your last choice is remembered.
 - **Multiple selection** in the commit graph: ⌘/Ctrl-click to add commits, Shift-click to select a range, then cherry-pick or revert them all at once, compare two commits, or copy their hashes.
+- **Squash selected commits** by selecting consecutive commits on the current branch and right-clicking to edit the new summary and description. Later commits keep their changes and get new hashes. The history from the oldest selection to HEAD must contain no merge commits.
 
 ### Everyday operations
 - Stage, unstage and discard by file, by hunk or **by individual lines**; commit and amend.

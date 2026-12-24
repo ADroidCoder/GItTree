@@ -4,7 +4,7 @@
 
 use crate::tr;
 use crate::log::Error;
-use crate::ops::{git, git_env};
+use crate::ops::{self, git, git_env};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -28,9 +28,10 @@ pub fn plan(dir: &Path, from: &str) -> Result<Vec<PlanCommit>, Error> {
         return Err(tr!("这个提交不在当前分支的历史上，只能从当前分支的提交开始交互式变基", "This commit isn't in the current branch's history. Interactive rebase must start from a commit on the current branch").into());
     }
     let range = if has_parent(dir, from) { format!("{from}^..HEAD") } else { "HEAD".into() };
-    let out = git(dir, &["log", "--first-parent", "--reverse", "--format=%H%x1f%P%x1f%an%x1f%at%x1f%B%x1e", &range])?;
+    // 用 NUL 分隔记录，提交说明可以包含任意换行及普通控制字符。
+    let out = git(dir, &["log", "-z", "--first-parent", "--reverse", "--format=%H%x1f%P%x1f%an%x1f%at%x1f%B", &range])?;
     let list: Vec<PlanCommit> = out
-        .split('\x1e')
+        .split('\0')
         .filter_map(|rec| {
             let f: Vec<&str> = rec.trim_start_matches('\n').splitn(5, '\x1f').collect();
             if f.len() < 5 {
@@ -55,6 +56,76 @@ pub fn plan(dir: &Path, from: &str) -> Result<Vec<PlanCommit>, Error> {
 
 fn has_parent(dir: &Path, oid: &str) -> bool {
     git(dir, &["rev-parse", "-q", "--verify", &format!("{oid}^")]).is_ok()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SquashSelection {
+    pub branch: String,
+    pub head: String,
+    /// 提交图按拓扑排序，界面传入旧 → 新的完整哈希。
+    pub oids: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SquashPlan {
+    pub commits: Vec<PlanCommit>,
+    pub later: usize,
+    pub pushed: bool,
+}
+
+impl SquashSelection {
+    // 预览和执行都从 Git 重新读取，不能用界面行号判断连续性，也不能漏掉预览后新增的提交。
+    fn history(&self, dir: &Path, git_dir: &Path) -> Result<Vec<PlanCommit>, Error> {
+        if self.oids.len() < 2 || self.oids.iter().any(|s| !matches!(s.len(), 40 | 64) || !s.bytes().all(|b| b.is_ascii_hexdigit())) {
+            return Err(tr!("请至少选择两个提交", "Select at least two commits").into());
+        }
+        if ops::in_progress(git_dir).is_some() || git_dir.join("BISECT_START").exists() {
+            return Err(tr!("请先完成或中止当前的 Git 操作", "Finish or abort the current Git operation first").into());
+        }
+        let history = plan(dir, &self.oids[0])?;
+        let branch = git(dir, &["symbolic-ref", "-q", "HEAD"]).unwrap_or_default();
+        let changed = || tr!("当前分支或最新提交已变化，请重新选择提交", "The branch or its tip changed. Select the commits again");
+        if branch.trim() != format!("refs/heads/{}", self.branch) || history.last().is_none_or(|c| c.oid != self.head) {
+            return Err(changed().into());
+        }
+        if history.iter().any(|c| c.parents > 1) {
+            return Err(tr!("从所选提交到分支顶端包含合并节点，请在最后一个合并节点之后选择提交", "Select commits after the last merge commit on this branch").into());
+        }
+        if !history.iter().take(self.oids.len()).map(|c| &c.oid).eq(self.oids.iter()) {
+            return Err(tr!("请选择当前分支上连续的提交，不能跳过中间的提交", "Select consecutive commits on the current branch without gaps").into());
+        }
+        // 浅克隆的边界在 log 里也没有父节点，不能按真正的根提交改写。
+        if history[0].parents == 0 && git(dir, &["rev-parse", "--is-shallow-repository"])?.trim() == "true" {
+            return Err(tr!("所选提交到达浅克隆边界，请先补全历史", "The selection reaches a shallow boundary. Fetch more history first").into());
+        }
+        Ok(history)
+    }
+
+    pub fn preview(&self, dir: &Path, git_dir: &Path) -> Result<SquashPlan, Error> {
+        let mut commits = self.history(dir, git_dir)?;
+        let later = commits.len() - self.oids.len();
+        commits.truncate(self.oids.len());
+        // 如果后面任一提交已推送，远程分支也一定包含最早的提交。
+        let pushed = ops::check_pushed(dir, &self.oids[0])?;
+        Ok(SquashPlan { commits, later, pushed })
+    }
+
+    pub fn squash(&self, dir: &Path, git_dir: &Path, message: String, pushed_confirmed: bool) -> Result<String, Error> {
+        if message.lines().next().is_none_or(|s| s.trim().is_empty()) {
+            return Err(tr!("请填写提交说明", "Enter a commit summary").into());
+        }
+        let history = self.history(dir, git_dir)?;
+        if !pushed_confirmed && ops::check_pushed(dir, &self.oids[0])? {
+            return Err(tr!("远程分支已包含所选提交，请重新打开合并窗口确认", "A remote branch now contains the selected commits. Reopen the squash dialog to confirm").into());
+        }
+        let mut steps: Vec<_> = history.into_iter().enumerate().map(|(i, c)| Step {
+            oid: c.oid,
+            action: if i > 0 && i < self.oids.len() { Action::Squash } else { Action::Pick },
+            message: None,
+        }).collect();
+        steps[0].message = Some(message);
+        run(dir, git_dir, &self.oids[0], &steps)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

@@ -281,8 +281,13 @@ pub struct Status {
 pub fn status(dir: &Path, git_dir: &Path) -> Result<Status, Error> {
     let out = git(dir, &["status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames"])?;
     let mut st = parse_status(&out);
+    st.in_progress = in_progress(git_dir);
+    Ok(st)
+}
+
+pub(crate) fn in_progress(git_dir: &Path) -> Option<String> {
     // git am 也用 rebase-apply 目录，多一个 applying 文件
-    st.in_progress = if git_dir.join("rebase-apply/applying").exists() {
+    if git_dir.join("rebase-apply/applying").exists() {
         Some("am".into())
     } else if git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists() {
         Some("rebase".into())
@@ -294,8 +299,7 @@ pub fn status(dir: &Path, git_dir: &Path) -> Result<Status, Error> {
         Some("revert".into())
     } else {
         None
-    };
-    Ok(st)
+    }
 }
 
 fn parse_status(out: &str) -> Status {
@@ -444,7 +448,12 @@ pub fn reword_head(dir: &Path, message: &str) -> Result<(), Error> {
 
 /// 提交已经在某个远程分支上了（改写它之后需要强制推送）
 pub fn is_pushed(dir: &Path, oid: &str) -> bool {
-    git(dir, &["branch", "-r", "--contains", oid]).is_ok_and(|out| !out.trim().is_empty())
+    check_pushed(dir, oid).unwrap_or(false)
+}
+
+pub(crate) fn check_pushed(dir: &Path, oid: &str) -> Result<bool, Error> {
+    let out = git(dir, &["for-each-ref", "--count=1", "--contains", oid, "refs/remotes"])?;
+    Ok(!out.trim().is_empty())
 }
 
 pub fn checkout(dir: &Path, branch: &str) -> Result<(), Error> {

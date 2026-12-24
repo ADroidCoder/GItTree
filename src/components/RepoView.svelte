@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "../lib/i18n";
-  import type { RefInfo, Remote, Row, Stash } from "../lib/api";
+  import type { RefInfo, Remote, Row, SquashSelection, Stash } from "../lib/api";
   import { addRemote, addSubmodule, addWorktree, app, confirm, copyPatch, copyRemoteUrl, createPull, dialog, errorText, exportPatches, mergeBranch, openFlow, openIn, openRemoteWeb, openRepo, rewordHead, toast, type RepoTab } from "../lib/store.svelte";
   import { api, type Submodule, type Worktree } from "../lib/api";
   import { shareUrl } from "../lib/util";
@@ -18,10 +18,12 @@
   import PullsView from "./PullsView.svelte";
   import BisectBar from "./BisectBar.svelte";
   import PickedPanel from "./PickedPanel.svelte";
+  import SquashDialog from "./SquashDialog.svelte";
 
   let { tab, active }: { tab: RepoTab; active: boolean } = $props();
 
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  let squash = $state<SquashSelection | null>(null);
   let sideW = $state(250);
   let panelW = $state(420);
 
@@ -421,12 +423,23 @@
     // 列表按行号排，新的在前；拣选要从旧到新依次应用，还原从新到旧
     const newest = list.map((p) => p.oid);
     const oldest = [...newest].reverse();
+    const head = tab.repo?.head;
+    const blocked = !head?.branch || !head.oid ? t("请先检出一个分支")
+      : tab.busy || tab.status?.in_progress || tab.bisect?.active ? t("请先完成或中止当前的 Git 操作") : null;
     const done = () => {
       const r = tab.selectedRow;
       if (r !== null && tab.selectedOid) tab.select(r, tab.selectedOid);
       else tab.picked = [];
     };
     return [
+      {
+        label: t("合并所选提交…"),
+        hint: blocked ?? "Squash",
+        disabled: !!blocked || n < 2,
+        action: () => {
+          if (head?.branch && head.oid) squash = { branch: head.branch, head: head.oid, oids: oldest };
+        },
+      },
       {
         label: t("Cherry-pick 到 {0}", current),
         action: async () => {
@@ -598,6 +611,9 @@
 
 {#if menu}
   <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => (menu = null)} />
+{/if}
+{#if squash}
+  <SquashDialog {tab} selection={squash} onClose={() => (squash = null)} />
 {/if}
 
 <style>

@@ -65,6 +65,7 @@
   let paletteOpen = $state(false);
 
   function onGlobalKey(e: KeyboardEvent) {
+    if (e.target instanceof Element && e.target.closest("dialog[open]")) return;
     const mod = isMac ? e.metaKey : e.ctrlKey;
     const key = e.key.toLowerCase();
     if (mod && (key === "k" || (key === "p" && e.shiftKey))) {

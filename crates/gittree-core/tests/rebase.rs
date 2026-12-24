@@ -1,5 +1,5 @@
-use gittree_core::rebase::{self, Action, Step};
-use gittree_core::ops;
+use gittree_core::rebase::{self, Action, SquashSelection, Step};
+use gittree_core::{ops, undo};
 use std::path::{Path, PathBuf};
 
 fn temp_repo(name: &str) -> PathBuf {
@@ -27,6 +27,120 @@ fn subjects(dir: &Path) -> Vec<String> {
 
 fn step(oid: &str, action: Action, message: Option<&str>) -> Step {
     Step { oid: oid.to_string(), action, message: message.map(String::from) }
+}
+
+fn rev(dir: &Path, name: &str) -> String {
+    ops::git(dir, &["rev-parse", name]).unwrap().trim().into()
+}
+
+fn selection(dir: &Path, names: &[&str]) -> SquashSelection {
+    SquashSelection {
+        branch: "main".into(),
+        head: rev(dir, "HEAD"),
+        oids: names.iter().map(|n| rev(dir, n)).collect(),
+    }
+}
+
+#[test]
+fn squash_middle_preserves_tree_later_commits_and_local_changes() {
+    let dir = temp_repo("squash-middle");
+    let git_dir = dir.join(".git");
+    for m in ["base", "A", "B", "C", "D"] {
+        commit_file(&dir, m, m);
+    }
+    let s = selection(&dir, &["HEAD~3", "HEAD~2", "HEAD~1"]);
+    let plan = s.preview(&dir, &git_dir).unwrap();
+    assert_eq!(plan.commits.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>(), ["A", "B", "C"]);
+    assert_eq!(plan.later, 1);
+    assert!(!plan.pushed);
+    let tree = rev(&dir, "HEAD^{tree}");
+    let before = undo::snapshot(&dir).unwrap();
+    std::fs::write(dir.join("base"), "work in progress").unwrap();
+    let message = "合并标题\n\n第一段\n第二段";
+    s.squash(&dir, &git_dir, message.into(), false).unwrap();
+    assert_eq!(subjects(&dir), ["base", "合并标题", "D"]);
+    assert_eq!(rev(&dir, "HEAD^{tree}"), tree);
+    assert_eq!(ops::git(&dir, &["log", "-1", "--format=%B", "HEAD~1"]).unwrap().trim(), message);
+    assert_eq!(std::fs::read_to_string(dir.join("base")).unwrap(), "work in progress");
+    let entry = undo::record("squash", undo::Mode::Keep, before, undo::snapshot(&dir).unwrap()).unwrap();
+    undo::undo(&dir, &git_dir, &entry).unwrap();
+    assert_eq!(rev(&dir, "HEAD"), s.head);
+    assert_eq!(std::fs::read_to_string(dir.join("base")).unwrap(), "work in progress");
+}
+
+#[test]
+fn squash_rejects_shallow_boundary_and_in_progress_operations() {
+    let dir = temp_repo("squash-boundary");
+    let git_dir = dir.join(".git");
+    for m in ["A", "B", "C"] {
+        commit_file(&dir, m, m);
+    }
+    let s = selection(&dir, &["HEAD~1", "HEAD"]);
+    std::fs::write(git_dir.join("MERGE_HEAD"), &s.head).unwrap();
+    assert!(s.preview(&dir, &git_dir).is_err());
+    std::fs::remove_file(git_dir.join("MERGE_HEAD")).unwrap();
+    std::fs::write(git_dir.join("shallow"), format!("{}\n", s.oids[0])).unwrap();
+    assert!(s.preview(&dir, &git_dir).is_err());
+    assert!(s.squash(&dir, &git_dir, "invalid".into(), false).is_err());
+    assert_eq!(rev(&dir, "HEAD"), s.head);
+}
+
+#[test]
+fn squash_root_requires_confirmation_if_any_selected_commit_was_pushed() {
+    let dir = temp_repo("squash-remote");
+    let git_dir = dir.join(".git");
+    commit_file(&dir, "A", "A\n\n原始正文");
+    commit_file(&dir, "B", "B");
+    let s = selection(&dir, &["HEAD~1", "HEAD"]);
+    let plan = s.preview(&dir, &git_dir).unwrap();
+    assert_eq!(plan.commits[0].message, "A\n\n原始正文");
+    assert!(!plan.pushed);
+    ops::git(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD~1"]).unwrap();
+    assert!(s.preview(&dir, &git_dir).unwrap().pushed);
+    assert!(s.squash(&dir, &git_dir, "AB".into(), false).is_err());
+    assert_eq!(rev(&dir, "HEAD"), s.head);
+    s.squash(&dir, &git_dir, "AB".into(), true).unwrap();
+    assert_eq!(subjects(&dir), ["AB"]);
+    assert_eq!(rev(&dir, "refs/remotes/origin/main"), s.oids[0]);
+}
+
+#[test]
+fn squash_rejects_gaps_stale_selection_and_branch_switch() {
+    let dir = temp_repo("squash-invalid");
+    let git_dir = dir.join(".git");
+    for m in ["A", "B", "C"] {
+        commit_file(&dir, m, m);
+    }
+    for names in [&["HEAD"][..], &["HEAD~2", "HEAD"], &["HEAD", "HEAD"], &["HEAD", "HEAD~1"]] {
+        let s = selection(&dir, names);
+        assert!(s.preview(&dir, &git_dir).is_err());
+        assert!(s.squash(&dir, &git_dir, "invalid".into(), false).is_err());
+    }
+    let s = selection(&dir, &["HEAD~1", "HEAD"]);
+    assert!(s.squash(&dir, &git_dir, "  ".into(), false).is_err());
+    ops::create_branch(&dir, "other", "HEAD", true).unwrap();
+    assert!(s.squash(&dir, &git_dir, "wrong branch".into(), false).is_err());
+    ops::checkout(&dir, "main").unwrap();
+    commit_file(&dir, "D", "D");
+    assert!(s.squash(&dir, &git_dir, "stale".into(), false).is_err());
+    assert_eq!(subjects(&dir), ["A", "B", "C", "D"]);
+}
+
+#[test]
+fn squash_rejects_a_later_merge_and_cross_branch_selection() {
+    let dir = temp_repo("squash-merge");
+    let git_dir = dir.join(".git");
+    commit_file(&dir, "A", "A");
+    ops::create_branch(&dir, "other", "HEAD", true).unwrap();
+    commit_file(&dir, "B", "B");
+    ops::checkout(&dir, "main").unwrap();
+    commit_file(&dir, "C", "C");
+    assert!(selection(&dir, &["other", "HEAD"]).preview(&dir, &git_dir).is_err());
+    ops::merge(&dir, "other").unwrap();
+    let s = selection(&dir, &["HEAD~2", "HEAD~1"]);
+    assert!(s.preview(&dir, &git_dir).is_err());
+    assert!(s.squash(&dir, &git_dir, "invalid".into(), false).is_err());
+    assert_eq!(rev(&dir, "HEAD"), s.head);
 }
 
 #[test]

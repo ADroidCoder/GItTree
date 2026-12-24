@@ -358,6 +358,7 @@ export type Op =
   | { op: "merge_into"; branch: string; source: string; mode?: MergeMode; message?: string | null }
   | { op: "rebase_branch"; branch: string; onto: string }
   | { op: "rebase_interactive"; from: string; steps: RebaseStep[] }
+  | { op: "squash_commits"; selection: SquashSelection; message: string; pushed_confirmed: boolean }
   | { op: "ignore"; patterns: string[] }
   | { op: "submodule_update"; path: string | null }
   | { op: "submodule_update_remote"; path: string }
@@ -388,6 +389,18 @@ export interface PlanCommit {
   time: number;
   summary: string;
   message: string;
+}
+
+export interface SquashSelection {
+  branch: string;
+  head: string;
+  oids: string[];
+}
+
+export interface SquashPlan {
+  commits: PlanCommit[];
+  later: number;
+  pushed: boolean;
 }
 
 export interface RebaseStep {
@@ -472,6 +485,7 @@ export const api = {
   cloneRepo: (url: string, parent: string, name: string, options: CloneOptions) => invoke<string>("clone_repo", { url, parent, name, options }),
   initRepo: (path: string) => invoke<void>("init_repo", { path }),
   rebasePlan: (repo: string, from: string) => invoke<PlanCommit[]>("rebase_plan", { repo, from }),
+  squashPlan: (repo: string, selection: SquashSelection) => invoke<SquashPlan>("squash_plan", { repo, selection }),
   listRemotes: (repo: string) => invoke<Remote[]>("list_remotes", { repo }),
   compare: (repo: string, from: string, to: string, threeDot: boolean) => invoke<Compare>("compare", { repo, from, to, threeDot }),
   compareFileDiff: (repo: string, from: string, to: string, path: string, oldPath: string | null, full = false) =>

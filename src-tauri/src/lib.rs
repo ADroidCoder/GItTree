@@ -569,6 +569,7 @@ enum Op {
     /// 拖拽：把 branch 变基到 onto
     RebaseBranch { branch: String, onto: String },
     RebaseInteractive { from: String, steps: Vec<rebase::Step> },
+    SquashCommits { selection: rebase::SquashSelection, message: String, pushed_confirmed: bool },
     /// 本地改动会被覆盖时：先 stash，执行 inner（切换分支），pop 为 true 时再恢复改动
     WithStash { inner: Box<Op>, pop: bool },
     AddRemote { name: String, url: String },
@@ -661,6 +662,7 @@ impl Op {
             Op::MergeInto { branch, source, .. } => (tr!("把 {source} 合并到 {branch}", "merge {source} into {branch}"), Keep),
             Op::RebaseBranch { branch, onto } => (tr!("把 {branch} 变基到 {onto}", "rebase {branch} onto {onto}"), Keep),
             Op::RebaseInteractive { steps, .. } => (tr!("交互式变基（{} 个提交）", "interactive rebase ({} commits)", steps.len()), Keep),
+            Op::SquashCommits { selection, .. } => (tr!("合并 {} 个提交", "squash {} commits", selection.oids.len()), Keep),
             Op::CheckoutPull { number, .. } => (tr!("检出 PR #{number}", "checkout PR #{number}"), Keep),
             Op::ApplyPatch { .. } => (tr!("应用补丁", "apply patch"), Keep),
             _ => return None,
@@ -781,6 +783,12 @@ async fn init_repo(path: String) -> CmdResult<()> {
 async fn rebase_plan(state: State<'_, AppState>, repo: String, from: String) -> CmdResult<Vec<rebase::PlanCommit>> {
     let (dir, _) = dirs_of(&state, &repo)?;
     blocking(move || rebase::plan(&dir, &from)).await
+}
+
+#[tauri::command]
+async fn squash_plan(state: State<'_, AppState>, repo: String, selection: rebase::SquashSelection) -> CmdResult<rebase::SquashPlan> {
+    let (dir, git_dir) = dirs_of(&state, &repo)?;
+    blocking(move || selection.preview(&dir, &git_dir)).await
 }
 
 /// 所有远程仓库及地址
@@ -1161,6 +1169,7 @@ fn run_op(dir: &Path, git_dir: &Path, op: Op) -> Result<String, Error> {
             Op::MergeInto { branch, source, mode, message } => ops::merge_into(d, &branch, &source, mode, message.as_deref()),
             Op::RebaseBranch { branch, onto } => ops::rebase_branch(d, &branch, &onto),
             Op::RebaseInteractive { from, steps } => rebase::run(d, git_dir, &from, &steps),
+            Op::SquashCommits { selection, message, pushed_confirmed } => selection.squash(d, git_dir, message, pushed_confirmed),
             Op::AddRemote { name, url } => done(ops::add_remote(d, &name, &url)),
             Op::RemoveRemote { name } => done(ops::remove_remote(d, &name)),
             Op::RenameRemote { old, new } => done(ops::rename_remote(d, &old, &new)),
@@ -1303,6 +1312,7 @@ pub fn run() {
             clone_repo,
             init_repo,
             rebase_plan,
+            squash_plan,
             open_in,
             conflict_file,
             file_history,

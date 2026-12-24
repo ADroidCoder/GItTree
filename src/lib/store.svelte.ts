@@ -115,6 +115,7 @@ function opName(op: Op["op"]) {
     merge: t("合并"),
     rebase: t("变基"),
     rebase_interactive: t("交互式变基"),
+    squash_commits: t("合并所选提交"),
   };
   return names[op] ?? t("操作");
 }
